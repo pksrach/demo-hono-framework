@@ -1,0 +1,63 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: demo-hono-postgres-prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-demo_hono_db}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - hono-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Hono Application
+  app:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: demo-hono-app-prod
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-demo_hono_db}?schema=public
+      - JWT_SECRET=${JWT_SECRET:-your-super-secret-jwt-key-change-this-in-production}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - hono-network
+    # Install netcat and run migrations before starting
+    command: >
+      sh -c "
+        apk add --no-cache netcat-openbsd
+        echo 'Waiting for postgres...'
+        while ! nc -z postgres 5432; do
+          sleep 1
+        done
+        echo 'PostgreSQL started'
+        npx prisma migrate deploy
+        npx prisma db seed
+        npm start
+      "
+
+volumes:
+  postgres_data:
+
+networks:
+  hono-network:
+    driver: bridge

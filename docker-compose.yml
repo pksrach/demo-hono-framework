@@ -1,0 +1,55 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: demo-hono-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: demo_hono_db
+    ports:
+      - "5433:5432"  # Changed to 5433 to avoid conflict
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - hono-network
+
+  # Hono Application
+  app:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: demo-hono-app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/demo_hono_db?schema=public
+      - JWT_SECRET=your-super-secret-jwt-key-change-this-in-production
+    depends_on:
+      - postgres
+    networks:
+      - hono-network
+    # Wait for postgres to be ready before starting
+    command: >
+      sh -c "
+        echo 'Waiting for postgres...'
+        while ! nc -z postgres 5432; do
+          sleep 1
+        done
+        echo 'PostgreSQL started'
+        npx prisma migrate deploy
+        npm start
+      "
+
+volumes:
+  postgres_data:
+
+networks:
+  hono-network:
+    driver: bridge
